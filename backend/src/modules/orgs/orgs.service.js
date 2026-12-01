@@ -313,18 +313,28 @@ async function updateMemberLevel(orgId, memberId, { level, note = '' }, requeste
     throw new Error('Only admins can change levels');
   }
 
+  // An empty value clears the level. It used to be rejected, so a level given
+  // by mistake could never be taken back; `undefined` still is, so an empty
+  // body cannot wipe somebody's level by accident.
+  if (level === undefined) throw new Error('Invalid level');
   const newLevel = normaliseLevel(level);
-  if (newLevel === null) throw new Error('Invalid level');
 
   const target = await prisma.orgMember.findUnique({ where: { id: memberId } });
   if (!target) throw new Error('Member not found');
   if (target.orgId !== orgId) throw new Error('Member not found');
-  if (target.level === newLevel) throw new Error('Member is already on that level');
+  if (target.level === newLevel) {
+    throw new Error(newLevel === null ? 'Member already has no level' : 'Member is already on that level');
+  }
+
+  // Levels are the permanent staff's grade bands, so somebody on no level is
+  // on contract. Moving them off levels moves their employment with it,
+  // rather than leaving the two columns contradicting each other.
+  const staffType = newLevel === null ? 'contract' : target.staffType;
 
   const [updated] = await prisma.$transaction([
     prisma.orgMember.update({
       where: { id: memberId },
-      data: { level: newLevel },
+      data: { level: newLevel, staffType },
       include: { user: { select: { id: true, email: true, name: true } } },
     }),
     prisma.levelChange.create({
@@ -348,6 +358,7 @@ async function updateMemberLevel(orgId, memberId, { level, note = '' }, requeste
     name: updated.user.name,
     email: updated.user.email,
     previousLevel: target.level,
+    previousStaffType: target.staffType,
   };
 }
 

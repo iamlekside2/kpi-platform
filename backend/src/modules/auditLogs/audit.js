@@ -174,13 +174,14 @@ async function auditMemberDepartmentChanged(member, oldDeptId, userId) {
 async function auditMemberLevelChanged(member, oldLevel, userId) {
   const name = member.name || member.user?.name || member.userId;
   const from = oldLevel ? `Level ${oldLevel}` : 'no level';
+  const to = member.level ? `Level ${member.level}` : 'no level';
   await createAuditLog({
     userId,
     orgId: member.orgId,
     action: 'update',
     entityType: 'OrgMember',
     entityId: member.id,
-    description: `Changed ${name}'s level from ${from} to Level ${member.level}`,
+    description: `Changed ${name}'s level from ${from} to ${to}`,
     oldValues: { level: oldLevel },
     newValues: { level: member.level },
   });

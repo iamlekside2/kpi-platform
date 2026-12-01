@@ -22,9 +22,13 @@ const ROLE_CONFIG = {
 
 const ROLE_ORDER = ['admin', 'lead', 'md', 'chairman', 'member'];
 
-// Grade levels: 1 is the entry band. The backend accepts up to 20, the picker
-// offers the range the org actually uses.
-const LEVELS = Array.from({ length: 10 }, (_, i) => i + 1);
+// Grade levels: 1 is the entry band, 15 is the top of the scale in use. The
+// backend accepts up to 20, so this can be raised without touching the API.
+const LEVELS = Array.from({ length: 15 }, (_, i) => i + 1);
+
+// Staff on no level are on contract — the levels are the permanent grade
+// bands. Picking this clears the level and moves them across together.
+const NO_LEVEL = '__none__';
 
 const STAFF_TYPE_CONFIG = {
   permanent: { label: 'Permanent', color: 'bg-sky-500/10 text-sky-400 border-sky-500/20' },
@@ -169,11 +173,13 @@ export default function StaffPage() {
     try {
       const { data } = await api.patch(`/orgs/${activeOrg.id}/members/${memberId}/level`, { level });
       setMembers(members.map((m) => m.id === memberId
-        ? { ...m, level: data.level, lastLevelChange: { fromLevel: data.previousLevel, toLevel: data.level, createdAt: new Date().toISOString() } }
+        ? { ...m, level: data.level, staffType: data.staffType, lastLevelChange: { fromLevel: data.previousLevel, toLevel: data.level, createdAt: new Date().toISOString() } }
         : m));
       setEditing(null);
       const from = data.previousLevel ? `Level ${data.previousLevel}` : 'no level';
-      toast.success(`${data.name}: ${from} → Level ${data.level}`);
+      const to = data.level ? `Level ${data.level}` : 'no level';
+      const alsoContract = data.level == null && data.previousStaffType !== data.staffType;
+      toast.success(`${data.name}: ${from} → ${to}${alsoContract ? ', now contract staff' : ''}`);
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to update level');
     }
@@ -583,8 +589,11 @@ export default function StaffPage() {
                             {isEditing(m.id, 'level') ? (
                               <select
                                 autoFocus
-                                defaultValue={m.level ?? ''}
-                                onChange={(e) => e.target.value && handleLevelChange(m.id, e.target.value)}
+                                defaultValue={m.level ?? NO_LEVEL}
+                                onChange={(e) => {
+                                  if (!e.target.value) return;
+                                  handleLevelChange(m.id, e.target.value === NO_LEVEL ? null : e.target.value);
+                                }}
                                 onBlur={() => setEditing(null)}
                                 className={selectClass}
                               >
@@ -592,6 +601,7 @@ export default function StaffPage() {
                                 {LEVELS.map((l) => (
                                   <option key={l} value={l} className="bg-slate-800">Level {l}</option>
                                 ))}
+                                <option value={NO_LEVEL} className="bg-slate-800">No level — contract staff</option>
                               </select>
                             ) : (
                               <div className="flex items-center gap-1">
@@ -604,7 +614,9 @@ export default function StaffPage() {
                                       : 'bg-white/[0.03] text-slate-500 border-white/[0.06]'
                                   } ${isAdmin ? 'cursor-pointer hover:brightness-125' : 'cursor-default'}`}
                                 >
-                                  {m.level != null ? `Level ${m.level}` : '--'}
+                                  {m.level != null
+                                    ? `Level ${m.level}`
+                                    : (m.staffType === 'contract' ? 'Contract' : 'Not set')}
                                 </button>
                                 {m.level != null && (
                                   <button
@@ -729,7 +741,7 @@ export default function StaffPage() {
                                   {levelHistory.map((h) => (
                                     <div key={h.id} className="flex items-center gap-2 text-[11px]">
                                       <span className="text-slate-300 font-medium">
-                                        {h.fromLevel ? `Level ${h.fromLevel}` : 'No level'} &rarr; Level {h.toLevel}
+                                        {h.fromLevel ? `Level ${h.fromLevel}` : 'No level'} &rarr; {h.toLevel ? `Level ${h.toLevel}` : 'No level'}
                                       </span>
                                       <span className="text-slate-600">
                                         {new Date(h.createdAt).toLocaleDateString()} · by {h.changedBy}
@@ -976,10 +988,16 @@ export default function StaffPage() {
                       <label className="text-xs font-medium text-slate-400 uppercase tracking-wider block mb-2">Level</label>
                       <select
                         value={inviteLevel}
-                        onChange={(e) => setInviteLevel(e.target.value)}
+                        onChange={(e) => {
+                          setInviteLevel(e.target.value);
+                          // Keep the two in step the way the staff list does;
+                          // the Employment buttons below are still free to
+                          // override it before the invite is sent.
+                          setInviteStaffType(e.target.value ? 'permanent' : 'contract');
+                        }}
                         className="w-full px-3 py-2.5 bg-slate-800/50 border border-white/[0.06] rounded-lg text-sm text-slate-100 outline-none focus:border-accent-500/50 transition-all cursor-pointer"
                       >
-                        <option value="" className="bg-slate-800">Not set</option>
+                        <option value="" className="bg-slate-800">No level — contract staff</option>
                         {LEVELS.map((l) => (
                           <option key={l} value={l} className="bg-slate-800">Level {l}</option>
                         ))}

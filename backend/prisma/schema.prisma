@@ -69,7 +69,7 @@ model OrgMember {
 model LevelChange {
   id          String       @id @default(uuid())
   fromLevel   Int?
-  toLevel     Int
+  toLevel     Int?         // null = moved off levels altogether (contract staff)
   note        String       @default("")
   member      OrgMember    @relation(fields: [memberId], references: [id], onDelete: Cascade)
   memberId    String

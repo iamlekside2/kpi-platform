@@ -194,10 +194,14 @@ async function updateMemberLevel(req, res) {
 
     const enriched = { ...member, orgId: req.params.id };
     auditMemberLevelChanged(enriched, member.previousLevel, req.user.userId).catch(() => {});
+    // Clearing a level moves them onto contract, which is its own trail entry.
+    if (member.previousStaffType !== member.staffType) {
+      auditMemberStaffTypeChanged(enriched, member.previousStaffType, req.user.userId).catch(() => {});
+    }
 
     return res.json(member);
   } catch (err) {
-    const clientErrors = ['Only admins can change levels', 'Member not found', 'Invalid level', 'Member is already on that level'];
+    const clientErrors = ['Only admins can change levels', 'Member not found', 'Invalid level', 'Member is already on that level', 'Member already has no level'];
     if (clientErrors.includes(err.message)) {
       return res.status(400).json({ error: err.message });
     }
