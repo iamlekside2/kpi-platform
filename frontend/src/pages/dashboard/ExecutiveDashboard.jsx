@@ -9,7 +9,7 @@ import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import PageWrapper from '../../components/layout/PageWrapper';
 import {
-  StatCard, ChartCard, ChartTooltip, LoadingState,
+  StatCard, ChartCard, ChartTooltip, LoadingState, ReviewPeriodBanner,
   GRADE_COLORS, STATUS_LABELS, STATUS_COLORS, STATUS_BADGES, getAccentColor400,
 } from './shared';
 
@@ -92,6 +92,8 @@ export default function ExecutiveDashboard() {
             {activeOrg?.name} · {orgRole === 'md' ? 'Managing Director' : 'Chairman'} view
           </p>
         </div>
+
+        <ReviewPeriodBanner />
 
         {/* ── Company stats ── */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">

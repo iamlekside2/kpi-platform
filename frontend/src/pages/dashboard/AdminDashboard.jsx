@@ -11,7 +11,7 @@ import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import PageWrapper from '../../components/layout/PageWrapper';
 import {
-  StatCard, ChartCard, ChartTooltip, LoadingState,
+  StatCard, ChartCard, ChartTooltip, LoadingState, ReviewPeriodBanner,
   STATUS_LABELS, STATUS_COLORS,
 } from './shared';
 
@@ -126,6 +126,8 @@ export default function AdminDashboard() {
           <h2 className="text-2xl font-bold text-white">Admin Console</h2>
           <p className="text-sm text-slate-400 mt-1">{data.orgName} · Administrator view</p>
         </div>
+
+        <ReviewPeriodBanner />
 
         {/* ── Headline stats ── */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">

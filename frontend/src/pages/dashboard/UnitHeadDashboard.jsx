@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import PageWrapper from '../../components/layout/PageWrapper';
-import { StatCard, LoadingState, STATUS_LABELS, STATUS_BADGES } from './shared';
+import { StatCard, LoadingState, ReviewPeriodBanner, STATUS_LABELS, STATUS_BADGES } from './shared';
 
 export default function UnitHeadDashboard() {
   const { activeOrg } = useAuth();
@@ -52,6 +52,8 @@ export default function UnitHeadDashboard() {
           <h2 className="text-2xl font-bold text-white">My Team</h2>
           <p className="text-sm text-slate-400 mt-1">{data.department} · Unit Head view</p>
         </div>
+
+        <ReviewPeriodBanner />
 
         {/* ── Stats ── */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">

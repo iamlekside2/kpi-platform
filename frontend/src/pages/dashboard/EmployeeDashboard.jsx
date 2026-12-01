@@ -9,7 +9,7 @@ import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import PageWrapper from '../../components/layout/PageWrapper';
 import {
-  StatCard, ChartCard, ChartTooltip, LoadingState,
+  StatCard, ChartCard, ChartTooltip, LoadingState, ReviewPeriodBanner,
   GRADE_COLORS, STATUS_LABELS, STATUS_BADGES, getAccentColor400,
 } from './shared';
 
@@ -86,6 +86,8 @@ export default function EmployeeDashboard() {
             {activeOrg?.name} · your appraisals and results
           </p>
         </div>
+
+        <ReviewPeriodBanner appraisals={appraisals} />
 
         {/* ── Anything waiting on you ── */}
         {needsMe && (
