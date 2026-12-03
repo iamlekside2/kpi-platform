@@ -1,6 +1,6 @@
 const service = require('./appraisals.service');
 const prisma = require('../../config/db');
-const { notifyAppraisalCreated, notifyAppraisalSubmitted, notifyAppraisalReviewed, notifyAppraisalCompleted, notifyAppraisalReturned, notifyAppraisalReminder } = require('../notifications/notify');
+const { notifyAppraisalCreated, notifyAppraisalSubmitted, notifyAppraisalReviewed, notifyAppraisalCompleted, notifyAppraisalReturned, notifyAppraisalReminder, notifyAppraisalReopened } = require('../notifications/notify');
 const { auditAppraisalCreated, auditAppraisalUpdated, auditAppraisalStatusChanged, auditAppraisalDeleted } = require('../auditLogs/audit');
 
 // ── Helper: get user's org role ──
@@ -20,6 +20,25 @@ async function isHrOfficer(userId, orgId) {
     select: { hrOfficerId: true },
   });
   return Boolean(org?.hrOfficerId && org.hrOfficerId === userId);
+}
+
+// ── The deadline closes the form ──
+// Once the day an admin set has passed, the employee's half is shut: they
+// cannot edit it and cannot submit it. An admin opens it again for anybody
+// who needs it, one person at a time, and that person alone is let back in.
+function deadlineWord(value) {
+  return new Date(value).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+async function deadlineBlock(appraisal) {
+  if (appraisal.reopenedAt) return null;
+  const org = await prisma.organisation.findUnique({
+    where: { id: appraisal.orgId },
+    select: { appraisalDeadline: true },
+  });
+  if (!org?.appraisalDeadline) return null;
+  if (new Date() <= new Date(org.appraisalDeadline)) return null;
+  return `The deadline passed on ${deadlineWord(org.appraisalDeadline)}, so this is closed. Ask an admin to open it for you.`;
 }
 
 // GET /appraisals/form-structure?department=tech&orgId=...
@@ -234,8 +253,17 @@ async function getOne(req, res) {
     // form only to whoever can actually save it, and can say who that is.
     const unitHeadRule = await getUnitHeadReviewRule(appraisal, req.user.userId);
 
+    // Same for the employee's own half: the page should not offer a form
+    // the save is going to refuse.
+    const shut = appraisal.status === 'draft' ? await deadlineBlock(appraisal) : null;
+
     res.json({
       ...service.redactUnitHeadForSelf(appraisal, req.user.userId, role),
+      employeeForm: {
+        open: !shut,
+        closedReason: shut,
+        reopened: Boolean(appraisal.reopenedAt),
+      },
       unitHeadReview: {
         canScore: unitHeadRule.allowed,
         blockedReason: unitHeadRule.reason,
@@ -273,6 +301,8 @@ async function updateEmployee(req, res) {
     if (appraisal.status !== 'draft') {
       return res.status(400).json({ error: 'Appraisal has already been submitted' });
     }
+    const shut = await deadlineBlock(appraisal);
+    if (shut) return res.status(403).json({ error: shut, deadlinePassed: true });
 
     const updated = await service.updateEmployeeSection(req.params.id, req.body);
     auditAppraisalUpdated(updated, req.body, req.user.userId).catch(() => {});
@@ -295,6 +325,8 @@ async function submit(req, res) {
     if (appraisal.status !== 'draft') {
       return res.status(400).json({ error: 'Appraisal has already been submitted' });
     }
+    const shut = await deadlineBlock(appraisal);
+    if (shut) return res.status(403).json({ error: shut, deadlinePassed: true });
 
     // Submitting locks the appraisal, and anything unrated counts as zero
     const { missing, invalid } = service.validateSelfRatings(appraisal.selfRatings);
@@ -601,6 +633,7 @@ async function getUnsubmitted(req, res) {
         reviewPeriodFrom: a.reviewPeriodFrom,
         reviewPeriodTo: a.reviewPeriodTo,
         remindedAt: a.remindedAt,
+        reopenedAt: a.reopenedAt,
       })),
     });
   } catch (err) {
@@ -666,4 +699,34 @@ async function remind(req, res) {
   }
 }
 
-module.exports = { getFormStructure, create, createCycle, returnAppraisal, getAll, getOne, getMine, updateEmployee, submit, updateUnitHead, updateAdmin, updateMd, remove, getUnsubmitted, remind };
+// POST /appraisals/:id/reopen — let one person submit after the deadline
+// The deadline is for the round; this is the way round it for somebody who
+// missed it, named and recorded rather than by moving the date for all.
+async function reopen(req, res) {
+  try {
+    const appraisal = await service.getAppraisalById(req.params.id);
+    if (!appraisal) return res.status(404).json({ error: 'Appraisal not found' });
+
+    const role = await getUserRole(req.user.userId, appraisal.orgId);
+    if (role !== 'admin') {
+      return res.status(403).json({ error: 'Only admins can open an appraisal after the deadline' });
+    }
+    if (appraisal.status !== 'draft') {
+      return res.status(400).json({ error: 'This one has already been submitted, so there is nothing to open' });
+    }
+
+    const updated = await service.reopenForEmployee(req.params.id, req.user.userId);
+    const org = await prisma.organisation.findUnique({
+      where: { id: appraisal.orgId },
+      select: { appraisalDeadline: true },
+    });
+    notifyAppraisalReopened(updated, org?.appraisalDeadline || null).catch(() => {});
+    auditAppraisalUpdated(updated, { reopenedAt: updated.reopenedAt }, req.user.userId).catch(() => {});
+    return res.json(updated);
+  } catch (err) {
+    console.error('Reopen error:', err);
+    return res.status(500).json({ error: 'Could not open the appraisal' });
+  }
+}
+
+module.exports = { getFormStructure, create, createCycle, returnAppraisal, getAll, getOne, getMine, updateEmployee, submit, updateUnitHead, updateAdmin, updateMd, remove, getUnsubmitted, remind, reopen };

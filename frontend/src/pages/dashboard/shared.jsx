@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { BellRing, CalendarClock, Check } from 'lucide-react';
+import { BellRing, CalendarClock, Check, Unlock } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import api from '../../services/api';
@@ -187,6 +187,8 @@ export function ReviewPeriodBanner({ appraisals, delay = 0 }) {
   const [chase, setChase] = useState(null);      // the list, once asked for
   const [loadingChase, setLoadingChase] = useState(false);
   const [sending, setSending] = useState(false);
+  const [justSetDeadline, setJustSetDeadline] = useState(false);
+  const [opening, setOpening] = useState(null);
 
   const deadline = deadlineState(deadlineValue);
 
@@ -201,6 +203,13 @@ export function ReviewPeriodBanner({ appraisals, delay = 0 }) {
       toast.success(data.appraisalDeadline
         ? `Deadline set to ${formatDeadline(data.appraisalDeadline)}`
         : 'Deadline cleared');
+      // A date nobody is told about changes nothing, so the people it is
+      // waiting on are put straight in front of the admin, ready to chase.
+      if (data.appraisalDeadline) {
+        setJustSetDeadline(true);
+        const people = await loadChase({ quiet: true });
+        if (people.length === 0) setJustSetDeadline(false);
+      }
     } catch (err) {
       toast.error(err.response?.data?.error || 'Could not save the deadline');
     } finally {
@@ -208,18 +217,42 @@ export function ReviewPeriodBanner({ appraisals, delay = 0 }) {
     }
   }
 
-  async function openChase() {
-    if (!activeOrg?.id) return;
-    if (chase) { setChase(null); return; }
+  async function loadChase({ quiet = false } = {}) {
+    if (!activeOrg?.id) return [];
     setLoadingChase(true);
     try {
       const { data } = await api.get(`/appraisals/org/${activeOrg.id}/unsubmitted`);
-      setChase(data.people || []);
-      if ((data.people || []).length === 0) toast.success('Everybody has submitted theirs');
+      const people = data.people || [];
+      setChase(people);
+      if (people.length === 0 && !quiet) toast.success('Everybody has submitted theirs');
+      return people;
     } catch (err) {
       toast.error(err.response?.data?.error || 'Could not load the list');
+      return [];
     } finally {
       setLoadingChase(false);
+    }
+  }
+
+  async function openChase() {
+    if (chase) { setChase(null); return; }
+    await loadChase();
+  }
+
+  // The deadline shuts everybody's form at once; this is the way back in for
+  // one person who missed it, without moving the date for the whole round.
+  async function openForPerson(p) {
+    setOpening(p.appraisalId);
+    try {
+      await api.post(`/appraisals/${p.appraisalId}/reopen`, {});
+      setChase((list) => list.map((x) => (
+        x.appraisalId === p.appraisalId ? { ...x, reopenedAt: new Date().toISOString() } : x
+      )));
+      toast.success(`${p.name} can submit again — they have been told`);
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not open it');
+    } finally {
+      setOpening(null);
     }
   }
 
@@ -230,6 +263,7 @@ export function ReviewPeriodBanner({ appraisals, delay = 0 }) {
       const { data } = await api.post(`/appraisals/org/${activeOrg.id}/remind`, {});
       const n = data.sent.length;
       toast.success(`Reminder sent to ${n} ${n === 1 ? 'person' : 'people'}`);
+      setJustSetDeadline(false);
       if (data.failed.length > 0) {
         toast.error(`Could not reach ${data.failed.map((f) => f.name).join(', ')}`);
       }
@@ -392,6 +426,12 @@ export function ReviewPeriodBanner({ appraisals, delay = 0 }) {
             className="overflow-hidden"
           >
             <div className="mt-3 pt-3 border-t border-white/[0.06]">
+              {justSetDeadline && deadline.set && (
+                <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2 mb-2">
+                  {chase.length === 1 ? 'One person has' : `${chase.length} people have`} not submitted and
+                  {' '}{chase.length === 1 ? 'does' : 'do'} not know about {deadline.text} yet.
+                </p>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <p className="text-xs text-slate-400">
                   <span className="font-semibold text-white">{chase.length}</span>
@@ -403,7 +443,11 @@ export function ReviewPeriodBanner({ appraisals, delay = 0 }) {
                   className="px-3 py-1.5 rounded-lg bg-accent-500 text-white text-xs font-semibold hover:brightness-110 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
                 >
                   <BellRing className="w-3.5 h-3.5" />
-                  {sending ? 'Sending...' : `Remind all ${chase.length}`}
+                  {sending
+                    ? 'Sending...'
+                    : justSetDeadline
+                      ? `Tell all ${chase.length}`
+                      : `Remind all ${chase.length}`}
                 </button>
               </div>
               <div className="space-y-1">
@@ -417,10 +461,29 @@ export function ReviewPeriodBanner({ appraisals, delay = 0 }) {
                         <span className="text-slate-600 ml-2">{theirs.months} {theirs.year}</span>
                       )}
                     </span>
-                    <span className="text-slate-600 shrink-0">
-                      {p.remindedAt
-                        ? `reminded ${new Date(p.remindedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
-                        : 'not reminded yet'}
+                    <span className="flex items-center gap-3 shrink-0">
+                      <span className="text-slate-600">
+                        {p.remindedAt
+                          ? `reminded ${new Date(p.remindedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
+                          : 'not reminded yet'}
+                      </span>
+                      {deadline.passed && (
+                        p.reopenedAt ? (
+                          <span className="text-emerald-400 font-semibold flex items-center gap-1">
+                            <Unlock className="w-3 h-3" /> open
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => openForPerson(p)}
+                            disabled={opening === p.appraisalId}
+                            title={`Let ${p.name} submit after the deadline`}
+                            className="text-accent-400 hover:text-accent-300 font-semibold flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Unlock className="w-3 h-3" />
+                            {opening === p.appraisalId ? 'opening...' : 'open it'}
+                          </button>
+                        )
+                      )}
                     </span>
                   </div>
                   );
@@ -429,6 +492,7 @@ export function ReviewPeriodBanner({ appraisals, delay = 0 }) {
               <p className="text-[11px] text-slate-600 mt-2">
                 Each one gets the in-app alert and an email
                 {deadline.set ? `, naming ${deadline.text} as the deadline.` : '. No deadline is set, so none is named.'}
+                {deadline.passed && ' The deadline has passed, so their forms are closed — open one and that person alone can submit.'}
               </p>
             </div>
           </motion.div>

@@ -9,7 +9,7 @@ import Button from '../../components/ui/Button';
 import SendBackModal, { sectionsForStage } from '../../components/appraisal/SendBackModal';
 import {
   FileText, DollarSign, Code2, Boxes, UsersRound, Building2,
-  Eye, Info, Target, BarChart3, Trophy, CornerUpLeft,
+  Eye, Info, Target, BarChart3, Trophy, CornerUpLeft, Lock,
 } from 'lucide-react';
 
 const STATUS_LABELS = {
@@ -201,7 +201,12 @@ export default function AppraisalDetailPage() {
     || (status === 'admin_reviewed' && isMd);
 
   // What can each role EDIT? (chairman edits nothing)
-  const canEditEmployee = isEmployee && status === 'draft';
+  // The deadline shuts the employee's half: the API refuses the save once it
+  // has passed, so the page must not offer the form either. An admin can
+  // open it again for one person, and the API says so here.
+  const formOpen = appraisal?.employeeForm ? appraisal.employeeForm.open !== false : true;
+  const formClosedReason = appraisal?.employeeForm?.closedReason || '';
+  const canEditEmployee = isEmployee && status === 'draft' && formOpen;
 
   // The API decides this one and says so on the appraisal. Working it out
   // here from role and status alone was wrong in both directions: it offered
@@ -523,10 +528,34 @@ export default function AppraisalDetailPage() {
         </div>
 
         {/* ── Where it is now, for the person being appraised ── */}
-        {isEmployee && stageNote && !(appraisal.returnReason && status !== 'completed') && (
+        {isEmployee && stageNote && formOpen && !(appraisal.returnReason && status !== 'completed') && (
           <div className="mb-5 flex items-start gap-3 px-4 py-3 bg-surface-900/60 border border-white/[0.06] rounded-xl">
             <Info className="w-4 h-4 text-accent-400 mt-0.5 shrink-0" />
             <p className="text-sm text-slate-300">{stageNote}</p>
+          </div>
+        )}
+
+        {/* ── Shut by the deadline ── */}
+        {isEmployee && status === 'draft' && !formOpen && (
+          <div className="mb-5 flex items-start gap-3 px-4 py-3 bg-red-500/5 border border-red-500/20 rounded-xl">
+            <Lock className="w-4 h-4 text-red-300 mt-0.5 shrink-0" />
+            <div>
+              <p className="text-sm text-red-300 font-semibold">This is closed</p>
+              <p className="text-xs text-red-200/80 mt-0.5">{formClosedReason}</p>
+            </div>
+          </div>
+        )}
+
+        {/* ── Opened again just for them ── */}
+        {isEmployee && status === 'draft' && formOpen && appraisal?.employeeForm?.reopened && (
+          <div className="mb-5 flex items-start gap-3 px-4 py-3 bg-emerald-500/5 border border-emerald-500/20 rounded-xl">
+            <Info className="w-4 h-4 text-emerald-300 mt-0.5 shrink-0" />
+            <div>
+              <p className="text-sm text-emerald-300 font-semibold">Opened for you after the deadline</p>
+              <p className="text-xs text-emerald-200/80 mt-0.5">
+                An admin opened this so you can still submit it. Please do not leave it any longer.
+              </p>
+            </div>
           </div>
         )}
 

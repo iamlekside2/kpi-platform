@@ -199,6 +199,11 @@ model Appraisal {
   // who has already been chased before chasing them again.
   remindedAt      DateTime?
 
+  // Set when an admin opens this one back up after the deadline has passed.
+  // Null means the organisation's deadline binds the employee.
+  reopenedAt      DateTime?
+  reopenedById    String?
+
   // Why a reviewer sent this back a stage, kept so the person it returns to
   // can see what to fix. Cleared when they resubmit.
   returnReason    String            @default("")

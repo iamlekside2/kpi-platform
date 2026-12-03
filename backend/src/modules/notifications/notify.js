@@ -408,8 +408,37 @@ async function notifyAppraisalReminder(appraisal, deadline, senderName) {
   return true;
 }
 
+// ── An admin opened one back up after the deadline ──
+async function notifyAppraisalReopened(appraisal, deadline) {
+  const employee = appraisal.employee?.email
+    ? appraisal.employee
+    : await getUser(appraisal.employeeId);
+  if (!employee) return false;
+
+  const by = describeDeadline(deadline);
+  const late = by ? ` The deadline was ${by}.` : '';
+
+  await deliver({
+    user: employee,
+    orgId: appraisal.orgId,
+    type: 'appraisal_reopened',
+    title: 'Your appraisal has been opened for you',
+    message: `An admin has opened your appraisal so you can still fill it in and submit it.${late} Please do it as soon as you can.`,
+    appraisalId: appraisal.id,
+    email: {
+      subject: 'Your appraisal has been opened for you — KPI Platform',
+      heading: 'Your appraisal is open again',
+      body: `An admin has opened your appraisal so you can still complete your self-assessment and submit it.${late} Please do it as soon as you can — nobody else can start their part until you have.`,
+      ctaLabel: 'Complete Self-Assessment',
+      footnote: 'This was opened for you alone, so please do not leave it.',
+    },
+  });
+  return true;
+}
+
 module.exports = {
   notifyAppraisalReminder,
+  notifyAppraisalReopened,
   notifyAppraisalCreated,
   notifyAppraisalSubmitted,
   notifyAppraisalReviewed,

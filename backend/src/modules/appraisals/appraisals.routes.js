@@ -20,6 +20,7 @@ router.post('/org/:orgId/remind', ctrl.remind);
 router.get('/:id', ctrl.getOne);
 router.patch('/:id/employee', ctrl.updateEmployee);
 router.post('/:id/submit', ctrl.submit);
+router.post('/:id/reopen', ctrl.reopen);
 router.post('/:id/return', ctrl.returnAppraisal);
 router.patch('/:id/unit-head', ctrl.updateUnitHead);
 router.patch('/:id/admin', ctrl.updateAdmin);

@@ -262,9 +262,14 @@ const PREVIOUS_STAGE = {
 async function returnAppraisal(id, reason) {
   const appraisal = await prisma.appraisal.findUnique({ where: { id } });
   const previous = PREVIOUS_STAGE[appraisal.status];
+  // Sending one back to the employee after the deadline would hand them a
+  // form they are locked out of, so it opens for them at the same time.
+  const reopen = previous === 'draft' && !appraisal.reopenedAt
+    ? { reopenedAt: new Date() }
+    : {};
   return prisma.appraisal.update({
     where: { id },
-    data: { status: previous, returnReason: reason, returnedAt: new Date() },
+    data: { status: previous, returnReason: reason, returnedAt: new Date(), ...reopen },
     include: { employee: { select: { id: true, name: true, email: true } } },
   });
 }
@@ -406,6 +411,16 @@ async function getUnsubmittedAppraisals(orgId) {
     where: { orgId, status: 'draft' },
     include: { employee: { select: { id: true, name: true, email: true } } },
     orderBy: { createdAt: 'asc' },
+  });
+}
+
+// Letting one person back in after the deadline. Who did it is kept, so
+// the exception is as visible afterwards as it was at the time.
+async function reopenForEmployee(id, adminId) {
+  return prisma.appraisal.update({
+    where: { id },
+    data: { reopenedAt: new Date(), reopenedById: adminId },
+    include: { employee: { select: { id: true, name: true, email: true } } },
   });
 }
 
@@ -572,6 +587,7 @@ module.exports = {
   getAppraisalById,
   getUnsubmittedAppraisals,
   markReminded,
+  reopenForEmployee,
   getEmployeeAppraisals,
   updateEmployeeSection,
   submitAppraisal,
