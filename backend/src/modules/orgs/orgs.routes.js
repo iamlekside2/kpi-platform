@@ -1,5 +1,5 @@
 const { Router } = require('express');
-const { createOrg, getOrg, inviteToOrg, getUserOrgs, getMembers, updateMemberRole, updateMemberDepartment, updateMemberLevel, updateMemberStaffType, updateMemberUser, resetMemberPassword, setHrOfficer, getMemberLevelHistory, removeMember, updateThemeColor } = require('./orgs.controller');
+const { createOrg, getOrg, inviteToOrg, getUserOrgs, getMembers, updateMemberRole, updateMemberDepartment, updateMemberLevel, updateMemberStaffType, updateMemberUser, resetMemberPassword, setHrOfficer, getMemberLevelHistory, removeMember, updateThemeColor, updateAppraisalDeadline } = require('./orgs.controller');
 
 const router = Router();
 
@@ -24,5 +24,8 @@ router.patch('/:id/hr-officer', setHrOfficer);
 
 // Theme
 router.patch('/:id/theme', updateThemeColor);
+
+// When staff must have submitted by
+router.patch('/:id/appraisal-deadline', updateAppraisalDeadline);
 
 module.exports = router;

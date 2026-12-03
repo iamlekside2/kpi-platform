@@ -1,6 +1,6 @@
 const service = require('./appraisals.service');
 const prisma = require('../../config/db');
-const { notifyAppraisalCreated, notifyAppraisalSubmitted, notifyAppraisalReviewed, notifyAppraisalCompleted, notifyAppraisalReturned } = require('../notifications/notify');
+const { notifyAppraisalCreated, notifyAppraisalSubmitted, notifyAppraisalReviewed, notifyAppraisalCompleted, notifyAppraisalReturned, notifyAppraisalReminder } = require('../notifications/notify');
 const { auditAppraisalCreated, auditAppraisalUpdated, auditAppraisalStatusChanged, auditAppraisalDeleted } = require('../auditLogs/audit');
 
 // ── Helper: get user's org role ──
@@ -577,4 +577,93 @@ async function remove(req, res) {
   }
 }
 
-module.exports = { getFormStructure, create, createCycle, returnAppraisal, getAll, getOne, getMine, updateEmployee, submit, updateUnitHead, updateAdmin, updateMd, remove };
+// GET /appraisals/org/:orgId/unsubmitted — who still has theirs to fill in
+// Admins only: this is the chase list, and it names everybody who is late.
+async function getUnsubmitted(req, res) {
+  try {
+    const role = await getUserRole(req.user.userId, req.params.orgId);
+    if (role !== 'admin') {
+      return res.status(403).json({ error: 'Only admins can see the chase list' });
+    }
+    const org = await prisma.organisation.findUnique({
+      where: { id: req.params.orgId },
+      select: { appraisalDeadline: true },
+    });
+    const pending = await service.getUnsubmittedAppraisals(req.params.orgId);
+    return res.json({
+      deadline: org?.appraisalDeadline || null,
+      people: pending.map((a) => ({
+        appraisalId: a.id,
+        userId: a.employeeId,
+        name: a.employee?.name || 'Unknown',
+        email: a.employee?.email || '',
+        department: a.department,
+        reviewPeriodFrom: a.reviewPeriodFrom,
+        reviewPeriodTo: a.reviewPeriodTo,
+        remindedAt: a.remindedAt,
+      })),
+    });
+  } catch (err) {
+    console.error('Unsubmitted list error:', err);
+    return res.status(500).json({ error: 'Failed to load the list' });
+  }
+}
+
+// POST /appraisals/org/:orgId/remind — nudge everyone who has not submitted
+// Sends the in-app notification and the email that every other appraisal
+// event sends. userIds narrows it to a chosen few; without it, everybody on
+// the list is chased.
+async function remind(req, res) {
+  try {
+    const role = await getUserRole(req.user.userId, req.params.orgId);
+    if (role !== 'admin') {
+      return res.status(403).json({ error: 'Only admins can send reminders' });
+    }
+
+    const org = await prisma.organisation.findUnique({
+      where: { id: req.params.orgId },
+      select: { appraisalDeadline: true },
+    });
+    const sender = await prisma.user.findUnique({
+      where: { id: req.user.userId },
+      select: { name: true },
+    });
+
+    const wanted = Array.isArray(req.body?.userIds) && req.body.userIds.length > 0
+      ? new Set(req.body.userIds)
+      : null;
+    const pending = (await service.getUnsubmittedAppraisals(req.params.orgId))
+      .filter((a) => !wanted || wanted.has(a.employeeId));
+
+    if (pending.length === 0) {
+      return res.json({ sent: [], failed: [], deadline: org?.appraisalDeadline || null });
+    }
+
+    // One at a time: a mail provider refusing one address must not stop the
+    // rest, and the reply says exactly who was reached.
+    const sent = [];
+    const failed = [];
+    for (const a of pending) {
+      try {
+        await notifyAppraisalReminder(a, org?.appraisalDeadline || null, sender?.name || null);
+        sent.push({ userId: a.employeeId, name: a.employee?.name || 'Unknown' });
+      } catch (err) {
+        console.error('Reminder failed for', a.employeeId, err.message);
+        failed.push({ userId: a.employeeId, name: a.employee?.name || 'Unknown' });
+      }
+    }
+
+    const remindedAt = new Date();
+    await service.markReminded(
+      pending.filter((a) => sent.some((s) => s.userId === a.employeeId)).map((a) => a.id),
+      remindedAt
+    );
+
+    return res.json({ sent, failed, remindedAt, deadline: org?.appraisalDeadline || null });
+  } catch (err) {
+    console.error('Remind error:', err);
+    return res.status(500).json({ error: 'Could not send the reminders' });
+  }
+}
+
+module.exports = { getFormStructure, create, createCycle, returnAppraisal, getAll, getOne, getMine, updateEmployee, submit, updateUnitHead, updateAdmin, updateMd, remove, getUnsubmitted, remind };

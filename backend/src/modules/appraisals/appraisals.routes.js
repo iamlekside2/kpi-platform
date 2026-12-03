@@ -12,6 +12,10 @@ router.get('/org/:orgId/my', ctrl.getMine);
 router.post('/org/:orgId', ctrl.create);
 router.post('/org/:orgId/cycle', ctrl.createCycle);
 
+// Chasing the people who have not filled theirs in
+router.get('/org/:orgId/unsubmitted', ctrl.getUnsubmitted);
+router.post('/org/:orgId/remind', ctrl.remind);
+
 // Single appraisal operations
 router.get('/:id', ctrl.getOne);
 router.patch('/:id/employee', ctrl.updateEmployee);

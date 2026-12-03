@@ -1,4 +1,9 @@
-import { motion } from 'framer-motion';
+import { useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { BellRing, CalendarClock, Check } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
+import api from '../../services/api';
 
 // Grade colours
 export const GRADE_COLORS = { A: '#10b981', B: '#3b82f6', C: '#f59e0b', D: '#ef4444' };
@@ -120,9 +125,124 @@ export function isInReviewPeriod(appraisal, period = reviewPeriodFor()) {
 
 const DAY = 86400000;
 
+function startOfDay(d) {
+  const x = new Date(d);
+  x.setHours(0, 0, 0, 0);
+  return x;
+}
+
+// "Friday 11 December", the way somebody would say it out loud.
+export function formatDeadline(value) {
+  return new Date(value).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+
+// Whole days between today and the deadline, counted by date rather than by
+// the clock, so a deadline later today reads "today" and not "0 days".
+export function deadlineState(value) {
+  if (!value) return { set: false };
+  const due = new Date(value);
+  const days = Math.round((startOfDay(due) - startOfDay(new Date())) / DAY);
+  return {
+    set: true,
+    due,
+    days,
+    passed: days < 0,
+    text: formatDeadline(due),
+    note: days < 0
+      ? `${Math.abs(days)} ${Math.abs(days) === 1 ? 'day' : 'days'} ago`
+      : days === 0
+        ? 'today'
+        : `${days} ${days === 1 ? 'day' : 'days'} left`,
+  };
+}
+
+// The Friday of next week, which is what an admin almost always means by a
+// submission deadline, so the date box opens on it rather than on nothing.
+function defaultDeadline() {
+  const d = new Date();
+  // 8 days ahead at the earliest, so "next week" never lands on this week's.
+  d.setDate(d.getDate() + 8);
+  while (d.getDay() !== 5) d.setDate(d.getDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+function toDateInput(value) {
+  const d = new Date(value);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 // Shown at the top of every dashboard: both rounds of the year, with the one
 // we are in now picked out, how far through it we are, and how long is left.
 export function ReviewPeriodBanner({ appraisals, delay = 0 }) {
+  const { activeOrg, orgRole } = useAuth();
+  const toast = useToast();
+  const isAdmin = orgRole === 'admin';
+
+  // Held locally so saving a new date redraws straight away, rather than
+  // waiting for the whole org to be fetched again.
+  const [deadlineValue, setDeadlineValue] = useState(activeOrg?.appraisalDeadline || null);
+  const [editingDeadline, setEditingDeadline] = useState(false);
+  const [draftDate, setDraftDate] = useState('');
+  const [savingDeadline, setSavingDeadline] = useState(false);
+  const [chase, setChase] = useState(null);      // the list, once asked for
+  const [loadingChase, setLoadingChase] = useState(false);
+  const [sending, setSending] = useState(false);
+
+  const deadline = deadlineState(deadlineValue);
+
+  async function saveDeadline() {
+    if (!activeOrg?.id) return;
+    setSavingDeadline(true);
+    try {
+      const { data } = await api.patch(`/orgs/${activeOrg.id}/appraisal-deadline`, { deadline: draftDate || null });
+      setDeadlineValue(data.appraisalDeadline);
+      if (activeOrg) activeOrg.appraisalDeadline = data.appraisalDeadline;
+      setEditingDeadline(false);
+      toast.success(data.appraisalDeadline
+        ? `Deadline set to ${formatDeadline(data.appraisalDeadline)}`
+        : 'Deadline cleared');
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not save the deadline');
+    } finally {
+      setSavingDeadline(false);
+    }
+  }
+
+  async function openChase() {
+    if (!activeOrg?.id) return;
+    if (chase) { setChase(null); return; }
+    setLoadingChase(true);
+    try {
+      const { data } = await api.get(`/appraisals/org/${activeOrg.id}/unsubmitted`);
+      setChase(data.people || []);
+      if ((data.people || []).length === 0) toast.success('Everybody has submitted theirs');
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not load the list');
+    } finally {
+      setLoadingChase(false);
+    }
+  }
+
+  async function sendReminders() {
+    if (!activeOrg?.id || !chase?.length) return;
+    setSending(true);
+    try {
+      const { data } = await api.post(`/appraisals/org/${activeOrg.id}/remind`, {});
+      const n = data.sent.length;
+      toast.success(`Reminder sent to ${n} ${n === 1 ? 'person' : 'people'}`);
+      if (data.failed.length > 0) {
+        toast.error(`Could not reach ${data.failed.map((f) => f.name).join(', ')}`);
+      }
+      setChase(chase.map((p) => (
+        data.sent.some((x) => x.userId === p.userId) ? { ...p, remindedAt: data.remindedAt } : p
+      )));
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not send the reminders');
+    } finally {
+      setSending(false);
+    }
+  }
+
   const now = new Date();
   const period = reviewPeriodFor(now);
   const span = Math.round((period.to - period.from) / DAY) + 1;
@@ -149,10 +269,67 @@ export function ReviewPeriodBanner({ appraisals, delay = 0 }) {
           </span>
           <span className="text-sm font-bold text-white">{period.label}</span>
         </div>
-        <span className="text-xs text-slate-400">
-          {daysLeft === 0 ? `Ends today, ${ends}` : `Ends ${ends} · ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`}
-        </span>
+        <div className="flex items-center gap-2">
+          {deadline.set ? (
+            <span
+              className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${
+                deadline.passed
+                  ? 'bg-red-500/10 text-red-300 border-red-500/30'
+                  : deadline.days <= 3
+                    ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                    : 'bg-white/[0.03] text-slate-300 border-white/[0.08]'
+              }`}
+            >
+              {deadline.passed ? 'Deadline passed' : 'Submit by'} {deadline.text} · {deadline.note}
+            </span>
+          ) : (
+            <span className="text-xs text-slate-500">No submission deadline set</span>
+          )}
+          {isAdmin && !editingDeadline && (
+            <button
+              onClick={() => { setDraftDate(deadlineValue ? toDateInput(deadlineValue) : defaultDeadline()); setEditingDeadline(true); }}
+              className="text-xs font-semibold text-accent-400 hover:text-accent-300 flex items-center gap-1 cursor-pointer"
+            >
+              <CalendarClock className="w-3.5 h-3.5" />
+              {deadline.set ? 'Change' : 'Set deadline'}
+            </button>
+          )}
+        </div>
       </div>
+
+      {isAdmin && editingDeadline && (
+        <div className="flex flex-wrap items-center gap-2 mb-3 p-3 rounded-xl bg-white/[0.02] border border-white/[0.06]">
+          <label className="text-xs text-slate-400">Everyone submits by</label>
+          <input
+            type="date"
+            value={draftDate}
+            onChange={(e) => setDraftDate(e.target.value)}
+            className="px-2.5 py-1.5 bg-slate-800/60 border border-white/[0.08] rounded-lg text-sm text-slate-100 outline-none focus:border-accent-500/50 cursor-pointer"
+          />
+          <button
+            onClick={saveDeadline}
+            disabled={savingDeadline}
+            className="px-3 py-1.5 rounded-lg bg-accent-500 text-white text-xs font-semibold hover:brightness-110 disabled:opacity-50 flex items-center gap-1 cursor-pointer"
+          >
+            <Check className="w-3.5 h-3.5" />
+            {savingDeadline ? 'Saving...' : 'Save'}
+          </button>
+          <button
+            onClick={() => setEditingDeadline(false)}
+            className="px-3 py-1.5 rounded-lg border border-white/[0.08] text-slate-400 text-xs font-semibold hover:text-slate-200 cursor-pointer"
+          >
+            Cancel
+          </button>
+          {deadlineValue && (
+            <button
+              onClick={() => { setDraftDate(''); }}
+              className="text-xs text-slate-500 hover:text-red-300 ml-auto cursor-pointer"
+            >
+              Clear the date
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Both rounds of the year, so it is clear there are two and which is live */}
       <div className="flex gap-2 mb-3">
@@ -187,10 +364,86 @@ export function ReviewPeriodBanner({ appraisals, delay = 0 }) {
           className="h-full rounded-full bg-accent-500"
         />
       </div>
-      <p className="text-[11px] text-slate-500 mt-2">
-        {pct}% through this round
-        {raised !== null && ` · ${raised} ${raised === 1 ? 'appraisal' : 'appraisals'} for it`}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 mt-2">
+        <p className="text-[11px] text-slate-500">
+          {pct}% through this round · round ends {ends}
+          {raised !== null && ` · ${raised} ${raised === 1 ? 'appraisal' : 'appraisals'} for it`}
+        </p>
+
+        {isAdmin && (
+          <button
+            onClick={openChase}
+            disabled={loadingChase}
+            className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-white/[0.08] text-slate-300 hover:text-white hover:border-white/20 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+          >
+            <BellRing className="w-3.5 h-3.5" />
+            {loadingChase ? 'Checking...' : chase ? 'Hide the list' : 'Who has not submitted?'}
+          </button>
+        )}
+      </div>
+
+      {/* The chase list: who is holding it up, and one button to nudge them */}
+      <AnimatePresence>
+        {isAdmin && chase && chase.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            className="overflow-hidden"
+          >
+            <div className="mt-3 pt-3 border-t border-white/[0.06]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <p className="text-xs text-slate-400">
+                  <span className="font-semibold text-white">{chase.length}</span>
+                  {chase.length === 1 ? ' person has' : ' people have'} not submitted
+                </p>
+                <button
+                  onClick={sendReminders}
+                  disabled={sending}
+                  className="px-3 py-1.5 rounded-lg bg-accent-500 text-white text-xs font-semibold hover:brightness-110 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <BellRing className="w-3.5 h-3.5" />
+                  {sending ? 'Sending...' : `Remind all ${chase.length}`}
+                </button>
+              </div>
+              <div className="space-y-1">
+                {chase.map((p) => {
+                  const theirs = reviewPeriodFor(p.reviewPeriodFrom);
+                  return (
+                  <div key={p.appraisalId} className="flex items-center justify-between gap-3 text-xs py-1">
+                    <span className="text-slate-300 truncate">
+                      {p.name}
+                      {theirs.id !== period.id && (
+                        <span className="text-slate-600 ml-2">{theirs.months} {theirs.year}</span>
+                      )}
+                    </span>
+                    <span className="text-slate-600 shrink-0">
+                      {p.remindedAt
+                        ? `reminded ${new Date(p.remindedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
+                        : 'not reminded yet'}
+                    </span>
+                  </div>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-slate-600 mt-2">
+                Each one gets the in-app alert and an email
+                {deadline.set ? `, naming ${deadline.text} as the deadline.` : '. No deadline is set, so none is named.'}
+              </p>
+            </div>
+          </motion.div>
+        )}
+        {isAdmin && chase && chase.length === 0 && (
+          <motion.p
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="text-xs text-emerald-400 mt-3 pt-3 border-t border-white/[0.06] flex items-center gap-1.5"
+          >
+            <Check className="w-3.5 h-3.5" /> Everybody has submitted theirs.
+          </motion.p>
+        )}
+      </AnimatePresence>
     </motion.div>
   );
 }

@@ -397,6 +397,27 @@ async function getOrgAppraisals(orgId) {
   }));
 }
 
+// ── Who has not filled theirs in ──
+// Draft means the employee has it and has not sent it: nobody downstream can
+// act until they do, so these are the ones worth chasing. Anything already
+// submitted is somebody else's turn, and is left out.
+async function getUnsubmittedAppraisals(orgId) {
+  return prisma.appraisal.findMany({
+    where: { orgId, status: 'draft' },
+    include: { employee: { select: { id: true, name: true, email: true } } },
+    orderBy: { createdAt: 'asc' },
+  });
+}
+
+async function markReminded(ids, at = new Date()) {
+  if (!ids || ids.length === 0) return 0;
+  const { count } = await prisma.appraisal.updateMany({
+    where: { id: { in: ids } },
+    data: { remindedAt: at },
+  });
+  return count;
+}
+
 // ── Get single appraisal ──
 async function getAppraisalById(id) {
   return realignDraftDepartments(await prisma.appraisal.findUnique({
@@ -549,6 +570,8 @@ module.exports = {
   getOrgAppraisals,
   getDepartmentAppraisals,
   getAppraisalById,
+  getUnsubmittedAppraisals,
+  markReminded,
   getEmployeeAppraisals,
   updateEmployeeSection,
   submitAppraisal,

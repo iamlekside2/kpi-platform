@@ -201,6 +201,25 @@ async function auditMemberStaffTypeChanged(member, oldStaffType, userId) {
   });
 }
 
+function describeDeadline(value) {
+  return value
+    ? new Date(value).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+    : 'no deadline';
+}
+
+async function auditAppraisalDeadlineChanged(orgId, result, userId) {
+  await createAuditLog({
+    userId,
+    orgId,
+    action: 'update',
+    entityType: 'Organisation',
+    entityId: orgId,
+    description: `Changed the appraisal deadline from ${describeDeadline(result.previousDeadline)} to ${describeDeadline(result.appraisalDeadline)}`,
+    oldValues: { appraisalDeadline: result.previousDeadline },
+    newValues: { appraisalDeadline: result.appraisalDeadline },
+  });
+}
+
 async function auditHrOfficerChanged(orgId, result, userId) {
   await createAuditLog({
     userId,
@@ -277,6 +296,7 @@ module.exports = {
   auditMemberLevelChanged,
   auditMemberStaffTypeChanged,
   auditHrOfficerChanged,
+  auditAppraisalDeadlineChanged,
   auditMemberUserUpdated,
   auditMemberPasswordReset,
   auditMemberRemoved,

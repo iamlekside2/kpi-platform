@@ -1,6 +1,6 @@
 const orgsService = require('./orgs.service');
 const prisma = require('../../config/db');
-const { auditMemberInvited, auditMemberRoleChanged, auditMemberDepartmentChanged, auditMemberLevelChanged, auditMemberStaffTypeChanged, auditHrOfficerChanged, auditMemberUserUpdated, auditMemberPasswordReset, auditMemberRemoved } = require('../auditLogs/audit');
+const { auditMemberInvited, auditMemberRoleChanged, auditMemberDepartmentChanged, auditMemberLevelChanged, auditMemberStaffTypeChanged, auditHrOfficerChanged, auditAppraisalDeadlineChanged, auditMemberUserUpdated, auditMemberPasswordReset, auditMemberRemoved } = require('../auditLogs/audit');
 
 async function createOrg(req, res) {
   try {
@@ -356,4 +356,25 @@ async function updateThemeColor(req, res) {
   }
 }
 
-module.exports = { createOrg, getOrg, inviteToOrg, getUserOrgs, getMembers, updateMemberRole, updateMemberDepartment, updateMemberLevel, updateMemberStaffType, updateMemberUser, resetMemberPassword, setHrOfficer, getMemberLevelHistory, removeMember, updateThemeColor };
+async function updateAppraisalDeadline(req, res) {
+  try {
+    const result = await orgsService.updateAppraisalDeadline(
+      req.params.id,
+      req.body.deadline,
+      req.user.userId
+    );
+    auditAppraisalDeadlineChanged(req.params.id, result, req.user.userId).catch(() => {});
+    return res.json(result);
+  } catch (err) {
+    if (err.message === 'Only admins can set the deadline') {
+      return res.status(403).json({ error: err.message });
+    }
+    if (err.message === 'Invalid deadline') {
+      return res.status(400).json({ error: err.message });
+    }
+    console.error('Update deadline error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+module.exports = { createOrg, getOrg, inviteToOrg, getUserOrgs, getMembers, updateMemberRole, updateMemberDepartment, updateMemberLevel, updateMemberStaffType, updateMemberUser, resetMemberPassword, setHrOfficer, getMemberLevelHistory, removeMember, updateThemeColor, updateAppraisalDeadline };

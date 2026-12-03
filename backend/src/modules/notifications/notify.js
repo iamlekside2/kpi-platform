@@ -367,7 +367,49 @@ async function notifyAppraisalCompleted(appraisal) {
   });
 }
 
+// ── An admin chasing somebody who has not filled theirs in ──
+// Same two channels as every other appraisal event. The deadline is passed
+// in rather than read here, so one chase speaks with one voice even if the
+// date is changed while it is going out.
+function describeDeadline(deadline) {
+  if (!deadline) return null;
+  return new Date(deadline).toLocaleDateString('en-GB', {
+    weekday: 'long', day: 'numeric', month: 'long',
+  });
+}
+
+async function notifyAppraisalReminder(appraisal, deadline, senderName) {
+  const employee = appraisal.employee?.email
+    ? appraisal.employee
+    : await getUser(appraisal.employeeId);
+  if (!employee) return false;
+
+  const by = describeDeadline(deadline);
+  const due = by ? ` It is due by ${by}.` : '';
+  const from = senderName ? `${senderName} is asking` : 'You are asked';
+
+  await deliver({
+    user: employee,
+    orgId: appraisal.orgId,
+    type: 'appraisal_reminder',
+    title: 'Your appraisal is still waiting',
+    message: `${from} you to complete your self-assessment and submit it.${due}`,
+    appraisalId: appraisal.id,
+    email: {
+      subject: by
+        ? `Your appraisal is due by ${by} — KPI Platform`
+        : 'Your appraisal is still waiting — KPI Platform',
+      heading: 'Your appraisal is still waiting',
+      body: `Your self-assessment has not been submitted yet.${due} It only takes a few minutes, and your unit head cannot start their part until you send it.`,
+      ctaLabel: 'Complete Self-Assessment',
+      footnote: by ? `Deadline: ${by}.` : 'Please complete it as soon as you can.',
+    },
+  });
+  return true;
+}
+
 module.exports = {
+  notifyAppraisalReminder,
   notifyAppraisalCreated,
   notifyAppraisalSubmitted,
   notifyAppraisalReviewed,

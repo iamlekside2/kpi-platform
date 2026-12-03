@@ -45,6 +45,9 @@ model Organisation {
   // so no amount of admin or department membership confers it.
   hrOfficer       User?          @relation("OrgHrOfficer", fields: [hrOfficerId], references: [id])
   hrOfficerId     String?
+  // The day staff must have submitted their self-assessment by, for the
+  // round now open. One round runs at a time, so one date.
+  appraisalDeadline DateTime?
   createdAt       DateTime       @default(now())
 }
 
@@ -191,6 +194,10 @@ model Appraisal {
 
   // Section 2 — Admin comment
   adminComment    String            @default("")
+
+  // Last time the employee was nudged to fill this in, so an admin can see
+  // who has already been chased before chasing them again.
+  remindedAt      DateTime?
 
   // Why a reviewer sent this back a stage, kept so the person it returns to
   // can see what to fix. Cleared when they resubmit.

@@ -622,6 +622,40 @@ async function updateThemeColor(orgId, themeColor, requesterId) {
   return { themeColor: org.themeColor };
 }
 
+// ── The submission deadline for the round now open ──
+// Staff were told to fill their appraisal in but never told by when, so
+// there was nothing to chase them against. One date per organisation,
+// because one round runs at a time; passing null clears it.
+async function updateAppraisalDeadline(orgId, deadline, requesterId) {
+  const requester = await prisma.orgMember.findUnique({
+    where: { userId_orgId: { userId: requesterId, orgId } },
+  });
+  if (!requester || requester.role !== 'admin') {
+    throw new Error('Only admins can set the deadline');
+  }
+
+  let value = null;
+  if (deadline !== null && deadline !== undefined && deadline !== '') {
+    // A date-only input means the end of that day, not midnight at its
+    // start — a Friday deadline is not missed at one minute past midnight.
+    const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(deadline)) ? `${deadline}T23:59:59` : deadline);
+    if (Number.isNaN(d.getTime())) throw new Error('Invalid deadline');
+    value = d;
+  }
+
+  const before = await prisma.organisation.findUnique({
+    where: { id: orgId },
+    select: { appraisalDeadline: true },
+  });
+  const org = await prisma.organisation.update({
+    where: { id: orgId },
+    data: { appraisalDeadline: value },
+    select: { id: true, appraisalDeadline: true },
+  });
+
+  return { ...org, previousDeadline: before?.appraisalDeadline || null };
+}
+
 module.exports = {
   createOrg,
   getOrgById,
@@ -638,6 +672,7 @@ module.exports = {
   getMemberLevelHistory,
   removeMember,
   updateThemeColor,
+  updateAppraisalDeadline,
   STAFF_TYPES,
   MAX_LEVEL,
 };
